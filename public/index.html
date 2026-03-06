@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenClaw Control UI</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+  <div class="bg-orb orb-c"></div>
+
+  <main class="app">
+    <header class="hero glass">
+      <div>
+        <div class="eyebrow">OpenClaw Dashboard</div>
+        <h1>本地控制台</h1>
+        <p class="subtitle">启动、重启、关闭、查看模型、Token 统计、日志追踪，支持局域网访问。</p>
+      </div>
+      <div class="status-pill" id="runtime-pill">检查中…</div>
+    </header>
+
+    <section class="grid top-grid">
+      <article class="glass panel highlight">
+        <div class="panel-title">当前状态</div>
+        <div class="big" id="service-status">--</div>
+        <div class="muted" id="listening">--</div>
+      </article>
+
+      <article class="glass panel">
+        <div class="panel-title">当前模型</div>
+        <div class="big small" id="current-model">--</div>
+        <div class="muted">默认：<span id="default-model">--</span></div>
+      </article>
+
+      <article class="glass panel">
+        <div class="panel-title">活跃会话</div>
+        <div class="big" id="active-sessions">0</div>
+        <div class="muted">实时读取本地会话</div>
+      </article>
+
+      <article class="glass panel">
+        <div class="panel-title">局域网地址</div>
+        <div class="big small" id="lan-address">--</div>
+        <div class="muted">手机 / 平板可直接访问</div>
+      </article>
+    </section>
+
+    <section class="glass controls">
+      <button class="action green" data-action="start">启动</button>
+      <button class="action blue" data-action="restart">重启</button>
+      <button class="action red" data-action="stop">关闭</button>
+      <button class="action purple" id="refresh-btn">刷新</button>
+    </section>
+
+    <section class="grid stat-grid">
+      <article class="glass stat-card">
+        <div class="panel-title">今日 Token</div>
+        <div class="stat" id="today-total">0</div>
+        <div class="muted">输入 <span id="today-input">0</span> · 输出 <span id="today-output">0</span></div>
+      </article>
+      <article class="glass stat-card">
+        <div class="panel-title">本周 Token</div>
+        <div class="stat" id="week-total">0</div>
+        <div class="muted">累计请求 <span id="week-count">0</span></div>
+      </article>
+      <article class="glass stat-card">
+        <div class="panel-title">本月 Token</div>
+        <div class="stat" id="month-total">0</div>
+        <div class="muted">缓存读 <span id="month-cache">0</span></div>
+      </article>
+      <article class="glass stat-card gold">
+        <div class="panel-title">总 Token</div>
+        <div class="stat" id="all-total">0</div>
+        <div class="muted">累计请求 <span id="all-count">0</span></div>
+      </article>
+    </section>
+
+    <section class="grid lower-grid">
+      <article class="glass chart-panel">
+        <div class="chart-header">
+          <div>
+            <div class="panel-title">近 14 天趋势</div>
+            <div class="muted">每天总 token 消耗</div>
+          </div>
+          <div class="muted" id="updated-at">--</div>
+        </div>
+        <div class="chart" id="trend-chart"></div>
+      </article>
+
+      <article class="glass info-panel">
+        <div class="panel-title">运行环境</div>
+        <ul class="info-list">
+          <li><span>主机</span><strong id="host">--</strong></li>
+          <li><span>系统</span><strong id="platform">--</strong></li>
+          <li><span>Node</span><strong id="node-version">--</strong></li>
+          <li><span>Gateway</span><strong id="gateway-dashboard">--</strong></li>
+          <li><span>日志文件</span><strong id="log-file">--</strong></li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="grid lower-grid logs-grid">
+      <article class="glass log-panel">
+        <div class="panel-title">最近日志</div>
+        <pre id="logs">加载中…</pre>
+      </article>
+
+      <article class="glass log-panel">
+        <div class="panel-title">最近 Token 记录</div>
+        <div id="recent-usage" class="recent-usage"></div>
+      </article>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
