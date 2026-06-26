@@ -65,40 +65,56 @@ function pickLan(network) {
   return network.map(x => `${x.address}:3188`).join(' · ');
 }
 
+function safeSet(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
+}
+
 function render(data) {
   const st = data.status || {};
   const usage = data.usage || {};
-  $('runtime-pill').textContent = st.gatewayRuntime || (st.ok ? '运行中' : '异常');
-  $('service-status').textContent = st.gatewayRuntime?.includes('running') ? 'Running' : (st.ok ? 'Ready' : 'Stopped');
-  $('listening').textContent = st.listening || '--';
-  $('current-model').textContent = st.currentModel || '--';
-  $('default-model').textContent = st.defaultModel || '--';
-  $('active-sessions').textContent = fmt(st.activeSessions || 0);
-  $('lan-address').textContent = pickLan(data.network);
-  $('today-total').textContent = fmt(usage.today?.total);
-  $('today-input').textContent = fmt(usage.today?.input);
-  $('today-output').textContent = fmt(usage.today?.output);
-  $('week-total').textContent = fmt(usage.week?.total);
-  $('week-count').textContent = fmt(usage.week?.count);
-  $('month-total').textContent = fmt(usage.month?.total);
-  $('month-cache').textContent = fmt(usage.month?.cacheRead);
-  $('all-total').textContent = fmt(usage.total?.total);
-  $('all-count').textContent = fmt(usage.total?.count);
-  $('host').textContent = data.host || '--';
-  $('platform').textContent = data.platform || '--';
-  $('node-version').textContent = data.nodeVersion || '--';
-  $('gateway-dashboard').textContent = short(st.dashboard);
-  $('log-file').textContent = short(data.logs?.file || st.logPath);
-  $('updated-at').textContent = `更新于 ${new Date(data.generatedAt).toLocaleTimeString('zh-CN')}`;
-  $('logs').textContent = (data.logs?.lines || []).join('\n') || '暂无日志';
+  safeSet('runtime-pill', st.gatewayRuntime || (st.ok ? '运行中' : '异常'));
+  safeSet('service-status', st.gatewayRuntime?.includes('running') ? 'Running' : (st.ok ? 'Ready' : 'Stopped'));
+  safeSet('listening', st.listening || '--');
+  safeSet('current-model', st.currentModel || '--');
+  safeSet('default-model', st.defaultModel || '--');
+  safeSet('active-sessions', fmt(st.activeSessions || 0));
+  safeSet('lan-address', pickLan(data.network));
+  safeSet('today-total', fmt(usage.today?.total));
+  safeSet('today-input', fmt(usage.today?.input));
+  safeSet('today-output', fmt(usage.today?.output));
+  safeSet('week-total', fmt(usage.week?.total));
+  safeSet('week-count', fmt(usage.week?.count));
+  safeSet('month-total', fmt(usage.month?.total));
+  safeSet('month-cache', fmt(usage.month?.cacheRead));
+  safeSet('all-total', fmt(usage.total?.total));
+  safeSet('all-count', fmt(usage.total?.count));
+  safeSet('host', data.host || '--');
+  safeSet('platform', data.platform || '--');
+  safeSet('node-version', data.nodeVersion || '--');
+  safeSet('gateway-dashboard', short(st.dashboard));
+  safeSet('log-file', short(data.logs?.file || st.logPath));
+  safeSet('updated-at', `更新于 ${new Date(data.generatedAt).toLocaleTimeString('zh-CN')}`);
+  safeSet('logs', (data.logs?.lines || []).join('\n') || '暂无日志');
   renderTrend(usage.trend || []);
   renderRecent(usage.recent || []);
 }
 
 async function refresh() {
-  const res = await fetch('/api/status');
-  const data = await res.json();
-  render(data);
+  try {
+    const res = await fetch('/api/status');
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.error(`[refresh] Server returned ${res.status}: ${errBody}`);
+      toast(`刷新失败：服务器返回 ${res.status}`);
+      return;
+    }
+    const data = await res.json();
+    render(data);
+  } catch (err) {
+    console.error(`[refresh] ${err.message || err}`);
+    toast(`刷新失败：${err.message || '网络错误'}`);
+  }
 }
 
 async function sendAction(action) {

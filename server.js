@@ -44,7 +44,8 @@ function run(command) {
 function readJsonSafe(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
+  } catch (err) {
+    console.warn(`[readJsonSafe] Failed to read/parse ${file}: ${err.message}`);
     return null;
   }
 }
@@ -52,10 +53,19 @@ function readJsonSafe(file) {
 function parseJsonLines(file) {
   try {
     const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
-    return lines.map((line) => {
-      try { return JSON.parse(line); } catch { return null; }
+    let skipped = 0;
+    const parsed = lines.map((line, i) => {
+      try { return JSON.parse(line); } catch (err) {
+        skipped++;
+        return null;
+      }
     }).filter(Boolean);
-  } catch {
+    if (skipped > 0) {
+      console.warn(`[parseJsonLines] Skipped ${skipped} malformed line(s) in ${file}`);
+    }
+    return parsed;
+  } catch (err) {
+    console.warn(`[parseJsonLines] Failed to read ${file}: ${err.message}`);
     return [];
   }
 }
@@ -132,7 +142,8 @@ function collectUsage() {
   let files = [];
   try {
     files = fs.readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(SESSIONS_DIR, f));
-  } catch {
+  } catch (err) {
+    console.warn(`[collectUsage] Cannot read sessions directory ${SESSIONS_DIR}: ${err.message}`);
     return result;
   }
 
@@ -166,7 +177,7 @@ function collectUsage() {
         totalTokens: usage.totalTokens || 0,
         input: usage.input || 0,
         output: usage.output || 0,
-        cost: usage.cost?.total || 0
+        cost: normalizeCost(usage.cost)
       });
     }
   }
@@ -242,14 +253,21 @@ function readRecentLogs(limit = 120) {
     const files = fs.readdirSync(LOG_DIR)
       .filter((f) => f.endsWith('.log'))
       .map((f) => path.join(LOG_DIR, f))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+      .sort((a, b) => {
+        try {
+          return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+        } catch {
+          return 0;
+        }
+      });
     const file = files[0];
     if (!file) return { file: null, lines: [] };
     const text = fs.readFileSync(file, 'utf8');
     const lines = text.split(/\r?\n/).filter(Boolean).slice(-limit);
     return { file, lines };
-  } catch {
-    return { file: null, lines: [] };
+  } catch (err) {
+    console.warn(`[readRecentLogs] Failed to read logs from ${LOG_DIR}: ${err.message}`);
+    return { file: null, lines: [], error: err.message };
   }
 }
 
@@ -286,17 +304,23 @@ function serveStatic(req, res, pathname) {
   const safe = path.normalize(target).replace(/^\.\.(\/|\\|$)/, '');
   const file = path.join(PUBLIC_DIR, safe);
   if (!file.startsWith(PUBLIC_DIR)) return sendText(res, 403, 'Forbidden');
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
-  const ext = path.extname(file).toLowerCase();
-  const types = {
-    '.html': 'text/html; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.svg': 'image/svg+xml'
-  };
-  sendText(res, 200, fs.readFileSync(file), types[ext] || 'application/octet-stream');
-  return true;
+  try {
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
+    const ext = path.extname(file).toLowerCase();
+    const types = {
+      '.html': 'text/html; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.svg': 'image/svg+xml'
+    };
+    sendText(res, 200, fs.readFileSync(file), types[ext] || 'application/octet-stream');
+    return true;
+  } catch (err) {
+    console.error(`[serveStatic] Error serving ${file}: ${err.message}`);
+    sendText(res, 500, 'Internal Server Error');
+    return true;
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -313,19 +337,38 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/status' && req.method === 'GET') {
-    return sendJson(res, 200, await buildDashboardData());
+    try {
+      return sendJson(res, 200, await buildDashboardData());
+    } catch (err) {
+      console.error(`[/api/status] ${err.message}`);
+      return sendJson(res, 500, { ok: false, error: 'Failed to build dashboard data' });
+    }
   }
 
   if (pathname === '/api/action' && req.method === 'POST') {
     let body = '';
-    req.on('data', (chunk) => body += chunk);
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 1024 * 100) {
+        req.destroy();
+        sendJson(res, 413, { ok: false, error: 'Request body too large' });
+      }
+    });
+    req.on('error', (err) => {
+      console.error(`[/api/action] Request stream error: ${err.message}`);
+      if (!res.headersSent) {
+        sendJson(res, 400, { ok: false, error: 'Request error' });
+      }
+    });
     req.on('end', async () => {
+      if (res.writableEnded) return;
       try {
         const json = body ? JSON.parse(body) : {};
         const action = json.action;
         const result = await handleAction(action);
         sendJson(res, result.ok ? 200 : 400, result);
       } catch (err) {
+        console.error(`[/api/action] ${err.message}`);
         sendJson(res, 500, { ok: false, error: String(err.message || err) });
       }
     });
@@ -333,11 +376,36 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/logs' && req.method === 'GET') {
-    return sendJson(res, 200, readRecentLogs(200));
+    try {
+      return sendJson(res, 200, readRecentLogs(200));
+    } catch (err) {
+      console.error(`[/api/logs] ${err.message}`);
+      return sendJson(res, 500, { ok: false, error: 'Failed to read logs' });
+    }
   }
 
   if (serveStatic(req, res, pathname)) return;
   sendText(res, 404, 'Not Found');
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[server] Port ${PORT} is already in use. Choose a different port with PORT=<number>.`);
+  } else if (err.code === 'EACCES') {
+    console.error(`[server] Permission denied for ${HOST}:${PORT}. Try a port above 1024 or run with elevated privileges.`);
+  } else {
+    console.error(`[server] ${err.message}`);
+  }
+  process.exit(1);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error(`[uncaughtException] ${err.stack || err.message}`);
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error(`[unhandledRejection] ${reason instanceof Error ? reason.stack : reason}`);
 });
 
 server.listen(PORT, HOST, () => {
