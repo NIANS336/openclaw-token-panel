@@ -4,6 +4,18 @@ function fmt(n) {
   return Number(n || 0).toLocaleString('zh-CN');
 }
 
+function esc(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getApiKey() {
+  return localStorage.getItem('openclaw_api_key') || '';
+}
+
 function short(s) {
   if (!s) return '--';
   return String(s).length > 52 ? String(s).slice(0, 49) + '…' : String(s);
@@ -53,8 +65,8 @@ function renderRecent(items) {
     const el = document.createElement('div');
     el.className = 'usage-item';
     el.innerHTML = `
-      <div class="row"><div class="model">${item.model || '--'}</div><div class="tokens">${fmt(item.totalTokens)} tk</div></div>
-      <div class="row muted"><span>${item.timestamp ? new Date(item.timestamp).toLocaleString('zh-CN') : '--'}</span><span>in ${fmt(item.input)} / out ${fmt(item.output)}</span></div>
+      <div class="row"><div class="model">${esc(item.model || '--')}</div><div class="tokens">${fmt(item.totalTokens)} tk</div></div>
+      <div class="row muted"><span>${item.timestamp ? esc(new Date(item.timestamp).toLocaleString('zh-CN')) : '--'}</span><span>in ${fmt(item.input)} / out ${fmt(item.output)}</span></div>
     `;
     root.appendChild(el);
   });
@@ -105,11 +117,23 @@ async function sendAction(action) {
   const buttons = Array.from(document.querySelectorAll('.action'));
   buttons.forEach(b => b.disabled = true);
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    const key = getApiKey();
+    if (key) headers['Authorization'] = `Bearer ${key}`;
     const res = await fetch('/api/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action })
     });
+    if (res.status === 401) {
+      const newKey = prompt('API key required. Enter your API_KEY:');
+      if (newKey) {
+        localStorage.setItem('openclaw_api_key', newKey);
+        buttons.forEach(b => b.disabled = false);
+        return sendAction(action);
+      }
+      throw new Error('Authentication required');
+    }
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || data.result?.stderr || '操作失败');
     toast(`${action} 已执行`);

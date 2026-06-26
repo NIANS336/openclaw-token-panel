@@ -7,6 +7,8 @@ const url = require('url');
 
 const PORT = Number(process.env.PORT || 3188);
 const HOST = process.env.HOST || '0.0.0.0';
+const API_KEY = process.env.API_KEY || '';
+const MAX_BODY_SIZE = 1024;
 const OPENCLAW_HOME = path.join(os.homedir(), '.openclaw');
 const SESSIONS_DIR = path.join(OPENCLAW_HOME, 'agents', 'main', 'sessions');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -16,8 +18,7 @@ const DEFAULT_SESSION_KEY = 'agent:main:main';
 function sendJson(res, code, data) {
   res.writeHead(code, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*'
+    'Cache-Control': 'no-store'
   });
   res.end(JSON.stringify(data, null, 2));
 }
@@ -268,6 +269,12 @@ async function buildDashboardData() {
   };
 }
 
+function checkAuth(req) {
+  if (!API_KEY) return true;
+  const auth = req.headers['authorization'] || '';
+  return auth === `Bearer ${API_KEY}`;
+}
+
 async function handleAction(action) {
   const map = {
     start: 'openclaw gateway start',
@@ -275,7 +282,7 @@ async function handleAction(action) {
     restart: 'openclaw gateway restart',
     refresh: 'openclaw gateway status'
   };
-  if (!map[action]) return { ok: false, error: 'Unknown action' };
+  if (typeof action !== 'string' || !map[action]) return { ok: false, error: 'Unknown action' };
   const result = await run(map[action]);
   const status = await getOpenClawStatus();
   return { ok: result.ok, action, command: map[action], result, status };
@@ -283,9 +290,8 @@ async function handleAction(action) {
 
 function serveStatic(req, res, pathname) {
   const target = pathname === '/' ? '/index.html' : pathname;
-  const safe = path.normalize(target).replace(/^\.\.(\/|\\|$)/, '');
-  const file = path.join(PUBLIC_DIR, safe);
-  if (!file.startsWith(PUBLIC_DIR)) return sendText(res, 403, 'Forbidden');
+  const file = path.resolve(PUBLIC_DIR, target.replace(/^\/+/, ''));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return sendText(res, 403, 'Forbidden');
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
   const ext = path.extname(file).toLowerCase();
   const types = {
@@ -304,11 +310,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsed.pathname || '/';
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
-    });
+    res.writeHead(204);
     return res.end();
   }
 
@@ -317,9 +319,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/action' && req.method === 'POST') {
+    if (!checkAuth(req)) {
+      return sendJson(res, 401, { ok: false, error: 'Unauthorized: valid API_KEY required' });
+    }
     let body = '';
-    req.on('data', (chunk) => body += chunk);
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > MAX_BODY_SIZE) {
+        sendJson(res, 413, { ok: false, error: 'Payload too large' });
+        req.destroy();
+      }
+    });
     req.on('end', async () => {
+      if (res.writableEnded) return;
       try {
         const json = body ? JSON.parse(body) : {};
         const action = json.action;
@@ -345,5 +357,11 @@ server.listen(PORT, HOST, () => {
   console.log(`OpenClaw Control UI running on http://127.0.0.1:${PORT}`);
   for (const item of nets) {
     console.log(`LAN: http://${item.address}:${PORT}`);
+  }
+  if (API_KEY) {
+    console.log('API key authentication enabled for action endpoints.');
+  } else {
+    console.log('Warning: No API_KEY set. Action endpoints are unprotected.');
+    console.log('Set the API_KEY environment variable to require authentication.');
   }
 });
