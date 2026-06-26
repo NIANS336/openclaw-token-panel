@@ -60,6 +60,25 @@ function parseJsonLines(file) {
   }
 }
 
+function listFiles(dir, ext) {
+  try {
+    return fs.readdirSync(dir)
+      .filter((f) => f.endsWith(ext))
+      .map((f) => path.join(dir, f));
+  } catch {
+    return [];
+  }
+}
+
+function extractMatch(text, regex) {
+  const m = text.match(regex);
+  return m ? m[1].trim() : null;
+}
+
+function getOutput(result) {
+  return result.stdout || result.stderr || '';
+}
+
 function getNetworkAddresses() {
   const nets = os.networkInterfaces();
   const list = [];
@@ -129,12 +148,8 @@ function collectUsage() {
   const month = startOfMonth();
   const trendMap = new Map();
 
-  let files = [];
-  try {
-    files = fs.readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(SESSIONS_DIR, f));
-  } catch {
-    return result;
-  }
+  const files = listFiles(SESSIONS_DIR, '.jsonl');
+  if (!files.length) return result;
 
   for (const file of files) {
     const rows = parseJsonLines(file);
@@ -182,17 +197,11 @@ function collectUsage() {
 
 function getSessionsMeta() {
   const file = path.join(SESSIONS_DIR, 'sessions.json');
-  const json = readJsonSafe(file) || {};
-  return json;
+  return readJsonSafe(file) || {};
 }
 
-function getSessionFileForKey(sessionKey) {
-  const sessions = getSessionsMeta();
-  return sessions?.[sessionKey]?.sessionFile || null;
-}
-
-function detectCurrentModel() {
-  const sessionFile = getSessionFileForKey(DEFAULT_SESSION_KEY);
+function detectCurrentModel(sessions) {
+  const sessionFile = sessions?.[DEFAULT_SESSION_KEY]?.sessionFile || null;
   if (!sessionFile) return null;
   const rows = parseJsonLines(sessionFile);
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -204,44 +213,33 @@ function detectCurrentModel() {
   return null;
 }
 
-function countActiveSessions() {
-  const sessions = getSessionsMeta();
-  return Object.keys(sessions).length;
-}
-
 async function getOpenClawStatus() {
   const [statusRes, gatewayRes] = await Promise.all([
     run('openclaw status'),
     run('openclaw gateway status')
   ]);
 
-  const statusText = statusRes.stdout || statusRes.stderr || '';
-  const gatewayText = gatewayRes.stdout || gatewayRes.stderr || '';
-  const dashboardMatch = statusText.match(/Dashboard\s+│\s+(http[^\s]+)/);
-  const defaultModelMatch = statusText.match(/Sessions\s+│\s+\d+ active · default ([^\s]+) /);
-  const gatewayStateMatch = gatewayText.match(/Runtime:\s+([^\n]+)/);
-  const listeningMatch = gatewayText.match(/Listening:\s+([^\n]+)/);
-  const logPathMatch = gatewayText.match(/File logs:\s+([^\n]+)/);
+  const statusText = getOutput(statusRes);
+  const gatewayText = getOutput(gatewayRes);
+  const sessions = getSessionsMeta();
 
   return {
     ok: statusRes.ok,
-    dashboard: dashboardMatch ? dashboardMatch[1] : null,
-    defaultModel: defaultModelMatch ? defaultModelMatch[1] : null,
-    currentModel: detectCurrentModel(),
-    gatewayRuntime: gatewayStateMatch ? gatewayStateMatch[1].trim() : null,
-    listening: listeningMatch ? listeningMatch[1].trim() : null,
-    logPath: logPathMatch ? logPathMatch[1].trim() : null,
+    dashboard: extractMatch(statusText, /Dashboard\s+│\s+(http[^\s]+)/),
+    defaultModel: extractMatch(statusText, /Sessions\s+│\s+\d+ active · default ([^\s]+) /),
+    currentModel: detectCurrentModel(sessions),
+    gatewayRuntime: extractMatch(gatewayText, /Runtime:\s+([^\n]+)/),
+    listening: extractMatch(gatewayText, /Listening:\s+([^\n]+)/),
+    logPath: extractMatch(gatewayText, /File logs:\s+([^\n]+)/),
     rawStatus: statusText,
     rawGateway: gatewayText,
-    activeSessions: countActiveSessions()
+    activeSessions: Object.keys(sessions).length
   };
 }
 
 function readRecentLogs(limit = 120) {
   try {
-    const files = fs.readdirSync(LOG_DIR)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => path.join(LOG_DIR, f))
+    const files = listFiles(LOG_DIR, '.log')
       .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
     const file = files[0];
     if (!file) return { file: null, lines: [] };
